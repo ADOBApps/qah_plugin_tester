@@ -13,7 +13,7 @@
         columns=fullflexible, keepspaces=true, showstringspaces=false}
 \title{QAH Plugin Tester\\[2pt]\large Contract tests for QAH plugins}
 \author{ADOBMD / QAH project}
-\date{Version 1.0.0 --- 2026-12-08}
+\date{Version 1.0.1 --- 2026-12-09}
 \begin{document}
 \maketitle
 
@@ -31,12 +31,12 @@ nothing added to the plugin itself.
 \toprule
 Check & What it verifies \\
 \midrule
-\texttt{manifest} & valid JSON; required keys; id equals the folder name; version X.Y[.Z] \\
+\texttt{manifest} & valid JSON; required keys; id (when declared) equals the folder; version X.Y[.Z] \\
 \texttt{files} & the \texttt{main} file exists; a declared icon exists \\
 \texttt{import} & the package imports and exposes a \texttt{Plugin} class \\
 \texttt{instantiate} & \texttt{Plugin(info)} works; \texttt{initialize()} is not \texttt{False} \\
 \texttt{menu} & \texttt{get\_menu\_actions()} returns a list (skipped if absent) \\
-\texttt{widget} & \texttt{get\_widget()} returns a \texttt{QWidget} offscreen, then \texttt{cleanup()} \\
+\texttt{widget} & \texttt{get\_widget()} returns a \texttt{QWidget} offscreen, then \texttt{cleanup()}; a headless plugin with menu actions passes \\
 \texttt{runtime} & \texttt{runtime.lock.json} is declared (skipped if absent) \\
 \bottomrule
 \end{tabular}
@@ -47,8 +47,9 @@ as skipped, because nothing downstream can be trusted.
 
 \section{Use}
 
-In the UI: pick an installed plugin (or a folder), press \emph{Run checks}, read
-the table, export JUnit. From a terminal:
+In the UI: pick an installed plugin (or a folder), press \emph{Run checks}; a
+progress bar follows the seven checks as they complete, and the table shows
+pass/fail/skip. From a terminal:
 
 \begin{lstlisting}
 python qah_plugin_tester_cli.py ~/QAH/plugins/python_plugins/my_plugin \
@@ -64,9 +65,11 @@ Each plugin runs in a child process with \texttt{QT\_QPA\_PLATFORM=offscreen}:
 a crash, a segfault or a hang becomes a failed \texttt{runner} check instead of
 taking the tester down. The child stubs the QAH host
 (\texttt{plugins.libs.plugin\_manager.PluginInfo} and \texttt{base\_plugin}) so a
-plugin can be imported outside QAH, creates a \texttt{QApplication} before
+plugin can be imported outside QAH (the plugin folder and its parent are put on
+\texttt{sys.path}, like the host does), creates a \texttt{QApplication} before
 instantiating anything (plugins build \texttt{QIcon}s in \texttt{\_\_init\_\_}),
-then runs the checks in order.
+then runs the checks in order. A headless plugin --- \texttt{get\_widget()}
+returns \texttt{None} but menu actions exist --- is accepted.
 
 The timeout (default 180\,s) applies to the whole child; on expiry the report
 contains a single failed \texttt{runner} check with the timeout message.

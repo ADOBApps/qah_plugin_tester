@@ -97,17 +97,20 @@ def check_manifest(plugin_dir: Path, manifest: Optional[Dict[str, Any]] = None):
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:
         return "fail", f"manifest.json is not valid JSON: {exc}"
-    missing = [key for key in REQUIRED_KEYS if not manifest.get(key)]
+    # the host uses manifest.get("id", folder name): id is optional
+    required = [key for key in REQUIRED_KEYS if key != "id"]
+    missing = [key for key in required if not manifest.get(key)]
     if missing:
         return "fail", "missing keys: " + ", ".join(missing)
-    if manifest["id"] != plugin_dir.name:
-        return "fail", (f"id {manifest['id']!r} does not match the folder "
+    declared_id = str(manifest.get("id") or plugin_dir.name)
+    if declared_id != plugin_dir.name:
+        return "fail", (f"id {declared_id!r} does not match the folder "
                         f"{plugin_dir.name!r}")
     version = str(manifest.get("version", ""))
     parts = version.split(".")
     if len(parts) < 2 or not all(part.isdigit() for part in parts[:2]):
         return "fail", f"version {version!r} is not X.Y[.Z]"
-    return "pass", f"{manifest['id']} {version}"
+    return "pass", f"{declared_id} {version}"
 
 
 def check_files(plugin_dir: Path, manifest: Dict[str, Any]):
@@ -123,9 +126,11 @@ def check_files(plugin_dir: Path, manifest: Dict[str, Any]):
 
 def check_import(plugin_dir: Path, manifest: Dict[str, Any]):
     _stub_host()
-    parent = str(plugin_dir.parent)
-    if parent not in sys.path:
-        sys.path.insert(0, parent)
+    # the host inserts the plugin folder *and* its parent, in that order
+    for path in (str(plugin_dir), str(plugin_dir.parent)):
+        if path in sys.path:
+            sys.path.remove(path)
+        sys.path.insert(0, path)
     module_name = plugin_dir.name
     try:
         module = importlib.import_module(module_name)
@@ -208,7 +213,17 @@ def check_widget(plugin_dir: Path, manifest: Dict[str, Any]):
         return "fail", f"{type(exc).__name__}: {exc}"
     app.processEvents()
     if widget is None:
-        return "fail", "get_widget() returned None"
+        # a menu-only plugin is a legitimate QAH plugin (health guard, tools)
+        actions = getattr(instance, "get_menu_actions", None)
+        if callable(actions):
+            try:
+                value = actions() or []
+            except Exception:
+                value = []
+            if value:
+                return "pass", (f"headless: {len(value)} menu action(s), "
+                                f"no widget")
+        return "fail", "get_widget() returned None and there are no menu actions"
     if not isinstance(widget, QWidget):
         return "fail", f"get_widget() returned {type(widget).__name__}, not QWidget"
     hint = widget.sizeHint()
@@ -254,23 +269,28 @@ CHECKS = (
 def run_checks(plugin_dir: Path) -> List[Dict[str, Any]]:
     plugin_dir = Path(plugin_dir).resolve()
     _ensure_app()
-    manifest: Dict[str, Any] = {}
+    total = len(CHECKS)
     results: List[Dict[str, Any]] = []
-    for name, function, needs_manifest in CHECKS:
+    manifest: Dict[str, Any] = {}
+    manifest_failed = False
+    for index, (name, function, needs_manifest) in enumerate(CHECKS, 1):
+        if manifest_failed:
+            results.append(_check(name, "skip", "manifest failed"))
+            print(f"@@done {index} {total} {name} skip", flush=True)
+            continue
+        print(f"@@start {index} {total} {name}", flush=True)
         if needs_manifest:
             results.append(_timed(name, function, plugin_dir, manifest))
         else:
             results.append(_timed(name, function, plugin_dir))
+        status = results[-1]["status"]
+        print(f"@@done {index} {total} {name} {status}", flush=True)
         if name == "manifest":
             try:
                 manifest = json.loads((plugin_dir / "manifest.json").read_text())
             except Exception:
                 manifest = {}
-            if results[-1]["status"] == "fail":
-                # everything downstream depends on a valid manifest
-                for other, _function, _needs in CHECKS[1:]:
-                    results.append(_check(other, "skip", "manifest failed"))
-                break
+            manifest_failed = status == "fail"
     return results
 
 

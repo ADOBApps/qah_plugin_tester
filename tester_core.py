@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List
@@ -16,8 +18,13 @@ RUNNER = Path(__file__).with_name("runner.py")
 DEFAULT_TIMEOUT = 180
 
 
-def run(plugin_dir, *, timeout: int = DEFAULT_TIMEOUT) -> Dict[str, Any]:
-    """Execute the checks for one plugin directory in a child process."""
+def run(plugin_dir, *, timeout: int = DEFAULT_TIMEOUT, progress=None) -> Dict[str, Any]:
+    """Execute the checks for one plugin directory in a child process.
+
+    ``progress(done, total, name, status)`` is called for every check event the
+    runner prints; the JSON report is read from a file, so the event lines never
+    pollute it.
+    """
     plugin_dir = Path(plugin_dir).expanduser().resolve()
     started = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="qah_tester_") as tmp:
@@ -26,27 +33,79 @@ def run(plugin_dir, *, timeout: int = DEFAULT_TIMEOUT) -> Dict[str, Any]:
         env = dict(os.environ)
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
         try:
-            completed = subprocess.run(
-                command, capture_output=True, text=True, timeout=timeout, env=env,
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, bufsize=1, env=env,
             )
-        except subprocess.TimeoutExpired:
-            return {
-                "plugin": plugin_dir.name,
-                "plugin_dir": str(plugin_dir),
-                "checks": [{"name": "runner", "status": "fail",
-                            "detail": f"timed out after {timeout} s",
-                            "duration_ms": timeout * 1000}],
-                "elapsed_ms": (time.perf_counter() - started) * 1000,
-                "returncode": None,
-            }
         except Exception as exc:
             return {
-                "plugin": plugin_dir.name,
-                "plugin_dir": str(plugin_dir),
+                "plugin": plugin_dir.name, "plugin_dir": str(plugin_dir),
                 "checks": [{"name": "runner", "status": "error",
                             "detail": str(exc), "duration_ms": 0}],
                 "elapsed_ms": (time.perf_counter() - started) * 1000,
                 "returncode": None,
+            }
+
+        events: "queue.Queue" = queue.Queue()
+        stdout_lines: List[str] = []
+        stderr_lines: List[str] = []
+
+        def reader(stream, sink, tag):
+            try:
+                for line in stream:
+                    sink.append(line.rstrip("\n"))
+                    events.put((tag, line.rstrip("\n")))
+            finally:
+                events.put((tag, None))
+
+        threading.Thread(target=reader, args=(process.stdout, stdout_lines, "out"),
+                         daemon=True).start()
+        threading.Thread(target=reader, args=(process.stderr, stderr_lines, "err"),
+                         daemon=True).start()
+
+        deadline = time.monotonic() + max(0.05, float(timeout))
+        timed_out = False
+        while True:
+            if process.poll() is not None and events.empty():
+                break
+            if time.monotonic() > deadline:
+                timed_out = True
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+                break
+            try:
+                tag, line = events.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line is None:
+                continue
+            if tag == "out" and line.startswith("@@"):
+                parts = line.split()
+                if (parts and parts[0] == "@@done" and len(parts) >= 5
+                        and progress is not None):
+                    try:
+                        progress(int(parts[1]), int(parts[2]), parts[3], parts[4])
+                    except Exception:
+                        pass
+        try:
+            process.wait(timeout=5)
+        except Exception:
+            pass
+
+        stdout = "\n".join(line for line in stdout_lines
+                            if not line.startswith("@@"))
+        stderr = "\n".join(stderr_lines)
+
+        if timed_out:
+            return {
+                "plugin": plugin_dir.name, "plugin_dir": str(plugin_dir),
+                "checks": [{"name": "runner", "status": "fail",
+                            "detail": f"timed out after {timeout} s",
+                            "duration_ms": timeout * 1000}],
+                "elapsed_ms": (time.perf_counter() - started) * 1000,
+                "returncode": None, "stdout": stdout, "stderr": stderr,
             }
 
         if out.is_file():
@@ -57,17 +116,17 @@ def run(plugin_dir, *, timeout: int = DEFAULT_TIMEOUT) -> Dict[str, Any]:
                     {"name": "runner", "status": "error",
                      "detail": f"invalid runner JSON: {exc}", "duration_ms": 0}]}
         else:
-            detail = f"runner exited {completed.returncode}"
-            if completed.stderr:
-                detail += ": " + completed.stderr.strip().splitlines()[-1][:300]
+            detail = f"runner exited {process.returncode}"
+            if stderr:
+                detail += ": " + stderr.strip().splitlines()[-1][:300]
             data = {"plugin": plugin_dir.name, "checks": [
                 {"name": "runner", "status": "fail", "detail": detail,
                  "duration_ms": 0}]}
     data.setdefault("plugin_dir", str(plugin_dir))
     data["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 1)
-    data["returncode"] = completed.returncode
-    data["stdout"] = completed.stdout
-    data["stderr"] = completed.stderr
+    data["returncode"] = process.returncode
+    data["stdout"] = stdout
+    data["stderr"] = stderr
     return data
 
 

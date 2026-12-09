@@ -50,3 +50,19 @@ def build_plugin(root: Path, source: str = GOOD, *, plugin_id: str = "demo_plugi
     (plugin / "manifest.json").write_text(json.dumps(manifest, indent=2))
     (plugin / "__init__.py").write_text(source)
     return plugin
+
+
+HEADLESS = '''\
+from PySide6.QtGui import QAction
+
+
+class Plugin:
+    def __init__(self, info):
+        self.info = info
+
+    def get_widget(self):
+        return None
+
+    def get_menu_actions(self):
+        return [QAction("action", None)]
+'''

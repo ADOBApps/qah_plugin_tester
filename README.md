@@ -8,7 +8,8 @@ for CI. No test file is needed inside the plugin.
 ## Use
 
 **UI** — open the plugin, pick an installed plugin (or a folder), *Run checks*.
-The table shows pass/fail/skip with the reason; *Export JUnit* writes the XML.
+A progress bar follows the seven checks as they run; the table shows
+pass/fail/skip with the reason; *Export JUnit* writes the XML.
 
 **CLI**
 
@@ -23,12 +24,12 @@ Exit code 0 when every check passes or is skipped, 1 otherwise.
 
 | check | what it verifies |
 |---|---|
-| `manifest` | valid JSON, required keys, id equals the folder, version X.Y[.Z] |
+| `manifest` | valid JSON, required keys, id equals the folder when declared, version X.Y[.Z] |
 | `files` | the `main` file exists; a declared icon exists |
 | `import` | the package imports; a `Plugin` (or `*Plugin`) class exists |
 | `instantiate` | `Plugin(info)` works; `initialize()` does not return `False` |
 | `menu` | `get_menu_actions()` returns a list (skipped when absent) |
-| `widget` | `get_widget()` returns a `QWidget` offscreen, then `cleanup()` |
+| `widget` | `get_widget()` returns a `QWidget` offscreen, then `cleanup()`; a headless plugin with menu actions passes |
 | `runtime` | `runtime.lock.json` is declared (skipped when absent) |
 
 A failing manifest short-circuits the rest: the remaining checks are reported
@@ -46,5 +47,7 @@ as skipped, because nothing downstream can be trusted.
 
 - It checks the contract, not the physics: no numerical assertions.
 - The widget check needs PySide6; without it the check is skipped.
-- The QAH host is stubbed (`PluginInfo`, `base_plugin`); a plugin that needs a
-  host module the stub does not provide fails at `import` with a clear message.
+- The QAH host is stubbed (`PluginInfo`, `base_plugin`) and the child puts the
+  plugin folder *and* its parent on `sys.path`, exactly like the host, so a
+  plugin that does `import utils` works.
+- `id` is optional in the manifest (the host falls back to the folder name).

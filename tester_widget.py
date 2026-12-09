@@ -27,6 +27,7 @@ def plugins_dir() -> Path:
 
 class TestTask(QThread):
     done = Signal(dict)
+    progress = Signal(int, int, str, str)
 
     def __init__(self, plugin_dir: Path, timeout: int, parent=None):
         super().__init__(parent)
@@ -34,7 +35,10 @@ class TestTask(QThread):
         self.timeout = timeout
 
     def run(self):
-        self.done.emit(tester_core.run(self.plugin_dir, timeout=self.timeout))
+        self.done.emit(tester_core.run(
+            self.plugin_dir, timeout=self.timeout,
+            progress=lambda done, total, name, status:
+                self.progress.emit(done, total, name, status)))
 
 
 class PluginTesterWidget(QWidget):
@@ -96,6 +100,12 @@ class PluginTesterWidget(QWidget):
         row.addStretch(1)
         layout.addLayout(row)
 
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
+        self.progress.setTextVisible(True)
+        self.progress.setFormat("%v/%m  %p%")
+        layout.addWidget(self.progress)
+
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Check", "Status", "Detail", "ms"])
         self.table.verticalHeader().setVisible(False)
@@ -154,13 +164,23 @@ class PluginTesterWidget(QWidget):
         self.junit_btn.setEnabled(False)
         self.table.setRowCount(0)
         self.summary.setText(f"Running {target.name}…")
+        self.progress.setRange(0, 0)          # busy until the first event
+        self.progress.setVisible(True)
         self.log.clear()
         self.task = TestTask(target, 180, self)
+        self.task.progress.connect(self._on_progress)
         self.task.done.connect(self._finished)
         self.task.start()
 
+    def _on_progress(self, done: int, total: int, name: str, status: str):
+        if self.progress.maximum() != total:
+            self.progress.setRange(0, total)
+        self.progress.setValue(done)
+        self.summary.setText(f"{done}/{total}  {name}: {status}")
+
     def _finished(self, report: dict):
         self.report = report
+        self.progress.setVisible(False)
         self.run_btn.setEnabled(True)
         self.junit_btn.setEnabled(True)
         self.task = None
