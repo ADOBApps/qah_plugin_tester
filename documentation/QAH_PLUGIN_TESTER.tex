@@ -1,0 +1,91 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\setlength{\emergencystretch}{3em}
+\lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single,
+        columns=fullflexible, keepspaces=true, showstringspaces=false}
+\title{QAH Plugin Tester\\[2pt]\large Contract tests for QAH plugins}
+\author{ADOBMD / QAH project}
+\date{Version 1.0.0 --- 2026-12-08}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+The Plugin Tester runs a fixed set of contract checks on any QAH plugin in a
+separate process: manifest, files, import, instantiation, menu, widget and the
+runtime declaration. It prints a table, writes JSON and a JUnit XML, and needs
+nothing added to the plugin itself.
+\end{abstract}
+
+\section{Checks}
+
+\begin{center}
+\begin{tabular}{@{}p{2.4cm}p{10.8cm}@{}}
+\toprule
+Check & What it verifies \\
+\midrule
+\texttt{manifest} & valid JSON; required keys; id equals the folder name; version X.Y[.Z] \\
+\texttt{files} & the \texttt{main} file exists; a declared icon exists \\
+\texttt{import} & the package imports and exposes a \texttt{Plugin} class \\
+\texttt{instantiate} & \texttt{Plugin(info)} works; \texttt{initialize()} is not \texttt{False} \\
+\texttt{menu} & \texttt{get\_menu\_actions()} returns a list (skipped if absent) \\
+\texttt{widget} & \texttt{get\_widget()} returns a \texttt{QWidget} offscreen, then \texttt{cleanup()} \\
+\texttt{runtime} & \texttt{runtime.lock.json} is declared (skipped if absent) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A failing manifest short-circuits the rest: the remaining checks are reported
+as skipped, because nothing downstream can be trusted.
+
+\section{Use}
+
+In the UI: pick an installed plugin (or a folder), press \emph{Run checks}, read
+the table, export JUnit. From a terminal:
+
+\begin{lstlisting}
+python qah_plugin_tester_cli.py ~/QAH/plugins/python_plugins/my_plugin \
+    --junit results.xml
+\end{lstlisting}
+
+Exit code 0 when every check passes or is skipped; 1 otherwise. The JSON report
+(\texttt{--json}) is what the UI consumes.
+
+\section{How it runs}
+
+Each plugin runs in a child process with \texttt{QT\_QPA\_PLATFORM=offscreen}:
+a crash, a segfault or a hang becomes a failed \texttt{runner} check instead of
+taking the tester down. The child stubs the QAH host
+(\texttt{plugins.libs.plugin\_manager.PluginInfo} and \texttt{base\_plugin}) so a
+plugin can be imported outside QAH, creates a \texttt{QApplication} before
+instantiating anything (plugins build \texttt{QIcon}s in \texttt{\_\_init\_\_}),
+then runs the checks in order.
+
+The timeout (default 180\,s) applies to the whole child; on expiry the report
+contains a single failed \texttt{runner} check with the timeout message.
+
+\section{CI}
+
+\begin{lstlisting}
+- run: python qah_plugin_tester_cli.py plugins/my_plugin --junit junit.xml
+- uses: actions/upload-artifact@v4
+  with: {name: junit, path: junit.xml}
+\end{lstlisting}
+
+\section{Limits}
+
+\begin{itemize}
+  \item It checks the contract, not the physics: no numerical assertions.
+  \item The widget check needs PySide6; without it the check is skipped.
+  \item The host stub is minimal: a plugin that imports a host module the stub
+        does not provide fails at \texttt{import}, with the exception text.
+\end{itemize}
+
+\end{document}
