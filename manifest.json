@@ -1,7 +1,7 @@
 {
   "name": "QAH Plugin Tester",
   "id": "qah_plugin_tester",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "Acxel Orozco",
   "description": "Headless contract tests for QAH plugins: manifest, files, import, plugin instantiation, widget construction and cleanup, runtime declaration. JUnit XML for CI, JSON for tooling, and a UI that runs each plugin in its own process.",
   "type": "python",
